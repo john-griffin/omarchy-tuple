@@ -24,6 +24,7 @@ Panel {
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property color accent: Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property color onlineGreen: "#3fb950"
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property bool inCallView: tuple.phase === "in-call"
@@ -520,7 +521,7 @@ Panel {
     id: avatarRoot
     property var contact: null
     property real size: Style.space(26)
-    property color badgeColor: root.accent
+    property color badgeColor: root.onlineGreen
     property bool showBadge: true
     readonly property string name: contact ? contact.name : "?"
     readonly property bool online: contact ? contact.online === true : false
@@ -580,7 +581,7 @@ Panel {
       radius: width / 2
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      color: avatarRoot.online ? avatarRoot.badgeColor : Qt.darker(root.foreground, 2.4)
+      color: avatarRoot.online ? avatarRoot.badgeColor : root.dim
       border.width: 2
       border.color: Color.popups.background
     }
