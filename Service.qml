@@ -45,6 +45,8 @@ Item {
   readonly property string ringtonePath: String(setting("ringtonePath", "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"))
   readonly property string home: Quickshell.env("HOME")
   readonly property string stateDir: home + "/.local/state/omarchy/john.tuple"
+  readonly property string avatarDir: home + "/.cache/omarchy/john.tuple/avatars"
+  property int avatarsTick: 0
   readonly property string restorePath: stateDir + "/favorites-restore.json"
   readonly property bool busy: cmdProcess.running || _queue.length > 0
 
@@ -103,7 +105,39 @@ Item {
     daemonUp = true
     lastError = ""
     contacts = Model.parseContacts(stdout)
+    ensureAvatars()
   }
+
+  // Tuple avatars are Gravatars keyed by md5(email) — the same URLs its own
+  // contacts API hands out — so they can be derived locally and fetched
+  // without touching any credentials. Missing gravatars get a .miss marker
+  // that is retried daily.
+  function avatarPath(email) {
+    return avatarDir + "/" + Qt.md5(String(email).toLowerCase().trim()) + ".img"
+  }
+
+  function ensureAvatars() {
+    if (avatarProcess.running || contacts.length === 0) return
+    var argv = ["bash", "-lc", avatarScript, "bash", avatarDir]
+    for (var i = 0; i < contacts.length; i++) {
+      argv.push(Qt.md5(String(contacts[i].email).toLowerCase().trim()))
+    }
+    avatarProcess.command = argv
+    avatarProcess.running = true
+  }
+
+  readonly property string avatarScript: '
+    dir="$1"; shift
+    mkdir -p "$dir"
+    fetched=0
+    for h in "$@"; do
+      f="$dir/$h.img"; m="$f.miss"
+      [ -s "$f" ] && continue
+      if [ -f "$m" ] && [ -z "$(find "$m" -mmin +1440 2>/dev/null)" ]; then continue; fi
+      rm -f "$m"
+      if curl -fsS -m 10 -o "$f" "https://www.gravatar.com/avatar/$h?d=404&s=200"; then fetched=$((fetched+1)); else rm -f "$f"; touch "$m"; fi
+    done
+    echo "$fetched"'
 
   function elide(text) {
     var value = String(text || "").replace(/\s+/g, " ").trim()
@@ -491,6 +525,20 @@ Item {
       onRead: function(line) { root.handleLogLine(line) }
     }
     onExited: tailRespawn.restart()
+  }
+
+  Process {
+    id: avatarProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: avatarStdout; waitForEnd: true }
+    onExited: {
+      if (parseInt(String(avatarStdout.text).trim(), 10) > 0) {
+        root.avatarsTick += 1
+        // Reassign so Repeater delegates recreate and load the new files.
+        root.contacts = root.contacts.slice()
+      }
+    }
   }
 
   Process {

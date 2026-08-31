@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -313,11 +314,11 @@ Panel {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Style.space(8)
 
-                    Rectangle {
-                      Layout.preferredWidth: Style.space(8)
-                      Layout.preferredHeight: Style.space(8)
-                      radius: Style.space(8) / 2
-                      color: root.participantColor(modelData.color)
+                    Avatar {
+                      readonly property var known: root.contactById(modelData.id)
+                      contact: known ? known : ({ name: modelData.local ? "You" : ("User " + modelData.id), email: "", online: true })
+                      size: Style.space(22)
+                      badgeColor: root.participantColor(modelData.color)
                       Layout.alignment: Qt.AlignVCenter
                     }
 
@@ -502,6 +503,86 @@ Panel {
     }
   }
 
+  function hueFor(name) {
+    var sum = 0
+    for (var i = 0; i < name.length; i++) sum = (sum + name.charCodeAt(i) * 31) % 360
+    return sum / 360
+  }
+
+  function contactById(id) {
+    for (var i = 0; i < tuple.contacts.length; i++) {
+      if (String(tuple.contacts[i].id) === String(id)) return tuple.contacts[i]
+    }
+    return null
+  }
+
+  component Avatar: Item {
+    id: avatarRoot
+    property var contact: null
+    property real size: Style.space(26)
+    property color badgeColor: root.accent
+    property bool showBadge: true
+    readonly property string name: contact ? contact.name : "?"
+    readonly property bool online: contact ? contact.online === true : false
+
+    implicitWidth: size
+    implicitHeight: size
+
+    Rectangle {
+      anchors.fill: parent
+      radius: width / 2
+      color: Qt.hsla(root.hueFor(avatarRoot.name), 0.35, 0.38, 1)
+
+      Text {
+        anchors.centerIn: parent
+        text: avatarRoot.name.charAt(0).toUpperCase()
+        color: "#f2f2f2"
+        font.family: root.fontFamily
+        font.pixelSize: avatarRoot.size * 0.5
+        font.bold: true
+      }
+    }
+
+    Image {
+      id: avatarImage
+      anchors.fill: parent
+      source: avatarRoot.contact ? "file://" + tuple.avatarPath(avatarRoot.contact.email) : ""
+      visible: false
+      cache: false
+      asynchronous: true
+      fillMode: Image.PreserveAspectCrop
+      sourceSize: Qt.size(200, 200)
+    }
+
+    MultiEffect {
+      anchors.fill: parent
+      source: avatarImage
+      visible: avatarImage.status === Image.Ready
+      maskEnabled: true
+      maskSource: avatarMask
+    }
+
+    Item {
+      id: avatarMask
+      anchors.fill: parent
+      layer.enabled: true
+      visible: false
+      Rectangle { anchors.fill: parent; radius: width / 2; color: "black" }
+    }
+
+    Rectangle {
+      visible: avatarRoot.showBadge
+      width: Style.space(9)
+      height: width
+      radius: width / 2
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      color: avatarRoot.online ? avatarRoot.badgeColor : "transparent"
+      border.width: avatarRoot.online ? 2 : 1
+      border.color: avatarRoot.online ? Color.popups.background : root.dim
+    }
+  }
+
   function participantColor(name) {
     var known = ["red", "green", "blue", "purple", "indigo", "orange", "pink", "teal", "cyan", "magenta", "yellow", "gold", "violet", "salmon", "coral", "olive", "turquoise", "orchid", "plum", "crimson", "lime"]
     return known.indexOf(name) !== -1 ? name : root.accent
@@ -536,14 +617,10 @@ Panel {
       anchors.rightMargin: Style.space(8)
       spacing: Style.space(8)
 
-      Rectangle {
-        Layout.preferredWidth: Style.space(8)
-        Layout.preferredHeight: Style.space(8)
-        radius: Style.space(8) / 2
-        color: contactRow.online ? root.accent : "transparent"
-        border.width: contactRow.online ? 0 : 1
-        border.color: root.dim
+      Avatar {
+        contact: contactRow.contact
         Layout.alignment: Qt.AlignVCenter
+        opacity: contactRow.online ? 1.0 : 0.55
       }
 
       ColumnLayout {
