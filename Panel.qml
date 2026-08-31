@@ -523,6 +523,8 @@ Panel {
     property real size: Style.space(26)
     property color badgeColor: root.onlineGreen
     property bool showBadge: true
+    // Dims the picture only — the presence badge must stay fully opaque.
+    property bool dimmed: false
     readonly property string name: contact ? contact.name : "?"
     readonly property bool online: contact ? contact.online === true : false
 
@@ -535,6 +537,7 @@ Panel {
       anchors.fill: parent
       radius: width / 2
       visible: avatarImage.status !== Image.Ready
+      opacity: avatarRoot.dimmed ? 0.55 : 1.0
       color: Qt.hsla(root.hueFor(avatarRoot.name), 0.35, 0.38, 1)
 
       Text {
@@ -562,6 +565,7 @@ Panel {
       anchors.fill: parent
       source: avatarImage
       visible: avatarImage.status === Image.Ready
+      opacity: avatarRoot.dimmed ? 0.55 : 1.0
       maskEnabled: true
       maskSource: avatarMask
     }
@@ -623,8 +627,8 @@ Panel {
 
       Avatar {
         contact: contactRow.contact
+        dimmed: !contactRow.online
         Layout.alignment: Qt.AlignVCenter
-        opacity: contactRow.online ? 1.0 : 0.55
       }
 
       ColumnLayout {
