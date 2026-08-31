@@ -1,0 +1,459 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import "Model.js" as Model
+
+// All interaction with the Tuple CLI/daemon lives here. The panel binds to
+// the exposed state and calls the action functions.
+Item {
+  id: root
+
+  property var settings: ({})
+
+  // Contacts
+  property var contacts: []
+  property bool refreshing: false
+  property bool daemonUp: false
+  property bool everPolled: false
+  property string lastError: ""
+  property string actionStatus: ""
+  readonly property int onlineCount: Model.onlineCount(contacts)
+
+  // Call state. `callState` tracks the call lifecycle from the daemon log;
+  // "off" is derived so a daemon restart never loses lifecycle bookkeeping.
+  property string callState: "idle" // "idle" | "ringing" | "in-call"
+  // Named `phase`, not `state` — QQuickItem.state already exists on Item.
+  readonly property string phase: daemonUp ? callState : "off"
+  property bool sharing: false
+  property bool muted: false
+  property double callStartedAt: 0
+
+  // Personal room link (captured from `tuple new` output, persisted), the
+  // URL of the call we joined last, and a tuple.app/c/ link found on the
+  // clipboard (probed when the panel opens).
+  property string personalUrl: ""
+  property string lastCallUrl: ""
+  property string clipboardUrl: ""
+  property bool _copyAfterNew: false
+
+  readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 15, 5, 3600)
+  readonly property int ringTimeoutSec: intSetting("ringTimeoutSec", 45, 5, 300)
+  readonly property bool notifyOnIncoming: String(setting("notifyOnIncoming", "On")) !== "Off"
+  readonly property string ringtonePath: String(setting("ringtonePath", "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"))
+  readonly property string home: Quickshell.env("HOME")
+  readonly property string stateDir: home + "/.local/state/omarchy/john.tuple"
+  readonly property string restorePath: stateDir + "/favorites-restore.json"
+  readonly property bool busy: cmdProcess.running || _queue.length > 0
+
+  property var _queue: []
+  property var _current: null
+  property var _pendingRestore: []
+  property bool _pendingShare: false
+  property double _pendingShareUntil: 0
+  property bool _ringing: false
+  property string _lsOutput: ""
+  property string _lsError: ""
+  property string _cmdOutput: ""
+  property string _cmdError: ""
+
+  function setting(name, fallback) {
+    var value = settings ? settings[name] : undefined
+    return value === undefined || value === null ? fallback : value
+  }
+
+  function intSetting(name, fallback, min, max) {
+    var n = parseInt(String(setting(name, fallback)), 10)
+    if (!isFinite(n)) n = fallback
+    if (n < min) n = min
+    if (n > max) n = max
+    return n
+  }
+
+  // ---- Contact polling -----------------------------------------------------
+
+  // Any tuple command auto-starts the daemon, and a running daemon marks you
+  // available — so a plain `tuple ls` poll would silently undo `tuple off`.
+  // Probe for the daemon first and only list contacts when it's already up.
+  function refresh() {
+    if (lsProcess.running) return
+    _lsOutput = ""
+    _lsError = ""
+    refreshing = true
+    lsProcess.command = ["bash", "-lc", "if pgrep -x tuple >/dev/null 2>&1; then exec tuple ls; else echo __TUPLE_DAEMON_OFF__; fi"]
+    lsProcess.running = true
+    pollWatchdog.restart()
+  }
+
+  function applyContactList(exitCode, stdout, stderr) {
+    refreshing = false
+    everPolled = true
+    if (stdout.indexOf("__TUPLE_DAEMON_OFF__") !== -1) {
+      daemonUp = false
+      lastError = ""
+      return
+    }
+    if (exitCode !== 0) {
+      daemonUp = false
+      lastError = elide(stderr || stdout || "tuple ls failed")
+      return
+    }
+    daemonUp = true
+    lastError = ""
+    contacts = Model.parseContacts(stdout)
+  }
+
+  function elide(text) {
+    var value = String(text || "").replace(/\s+/g, " ").trim()
+    return value.length > 140 ? value.substring(0, 137) + "…" : value
+  }
+
+  // ---- Actions ---------------------------------------------------------------
+
+  function callContact(contact) {
+    if (!contact) return
+    if (!daemonUp) { flashStatus("Tuple daemon is off"); return }
+    if (!contact.online) { flashStatus(contact.name + " is unavailable"); return }
+    if (callState !== "idle") { flashStatus("Already in a call"); return }
+    var dance = Model.favoriteDance(contacts, contact.id)
+    _pendingRestore = dance.post
+    if (dance.post.length > 0) writeRestoreFile(dance.post)
+    for (var i = 0; i < dance.pre.length; i++) enqueue(dance.pre[i], "fav")
+    enqueue(["tuple", "call"], "call")
+    flashStatus("Calling " + contact.name + "…")
+  }
+
+  function callAndShare(contact) {
+    _pendingShare = true
+    _pendingShareUntil = Date.now() + 60000
+    callContact(contact)
+  }
+
+  function newCall() {
+    if (callState !== "idle") { flashStatus("Already in a call"); return }
+    _copyAfterNew = false
+    enqueue(["tuple", "new"], "new")
+    flashStatus("Entering your personal room…")
+  }
+
+  // The Mac client's "Enter personal room and copy link" in one action.
+  function enterPersonalRoom() {
+    if (callState !== "idle") { flashStatus("Already in a call"); return }
+    _copyAfterNew = true
+    enqueue(["tuple", "new"], "new")
+    flashStatus("Entering your personal room…")
+  }
+
+  function joinUrl(url) {
+    if (callState !== "idle") { flashStatus("Already in a call"); return }
+    if (!url) return
+    lastCallUrl = url
+    enqueue(["tuple", "join", String(url)], "call")
+    flashStatus("Joining call…")
+  }
+
+  function joinFromClipboard() { joinUrl(clipboardUrl) }
+
+  function copyUrl(url) {
+    if (!url) return
+    Util.execArgv(["wl-copy", String(url)])
+    flashStatus("Link copied")
+  }
+
+  function checkClipboard() {
+    if (clipProcess.running) return
+    clipProcess.running = true
+  }
+
+  function capturePersonalUrl(stdout) {
+    var url = Model.personalUrlFrom(stdout)
+    if (url === "") return
+    personalUrl = url
+    Quickshell.execDetached(["bash", "-lc", 'mkdir -p "$1" && printf %s "$2" > "$3"', "bash", stateDir, url, stateDir + "/personal-url"])
+    if (_copyAfterNew) copyUrl(url)
+    _copyAfterNew = false
+  }
+
+  function endCall() { enqueue(["tuple", "end"], "end") }
+  function share() { enqueue(["tuple", "share"], "share-on") }
+  function unshare() { enqueue(["tuple", "unshare"], "share-off") }
+  function toggleShare() { sharing ? unshare() : share() }
+  function mute() { enqueue(["tuple", "mute"], "mute-on") }
+  function unmute() { enqueue(["tuple", "unmute"], "mute-off") }
+  function toggleMute() { muted ? unmute() : mute() }
+  function startDaemon() { enqueue(["tuple", "on"], "daemon"); flashStatus("Starting Tuple daemon…") }
+  function stopDaemon() { enqueue(["tuple", "off"], "daemon"); flashStatus("Stopping Tuple daemon…") }
+
+  function flashStatus(text) {
+    actionStatus = text
+    actionStatusTimer.restart()
+  }
+
+  // ---- Command queue ---------------------------------------------------------
+
+  function enqueue(argv, tag) {
+    _queue.push({ argv: argv, tag: tag })
+    _queue = _queue // reassign so `busy` bindings see the change
+    pump()
+  }
+
+  function pump() {
+    if (cmdProcess.running || _queue.length === 0) return
+    var next = _queue.shift()
+    _queue = _queue
+    _current = next
+    _cmdOutput = ""
+    _cmdError = ""
+    cmdProcess.command = next.argv
+    cmdProcess.running = true
+  }
+
+  function handleCommandExit(tag, exitCode, stdout, stderr) {
+    var failed = exitCode !== 0
+    if (failed && tag !== "fav" && tag !== "fav-restore") {
+      lastError = elide(stderr || stdout || _current.argv.join(" ") + " failed")
+    }
+    if (tag === "call" || tag === "new") {
+      if (!failed) {
+        callState = "in-call" // dialing; the log tail corrects if declined
+        if (callStartedAt === 0) callStartedAt = Date.now()
+        capturePersonalUrl(stdout)
+      } else {
+        _copyAfterNew = false
+      }
+      // Restore favorites once the ring is established, success or not.
+      if (_pendingRestore.length > 0) restoreTimer.restart()
+      delayedRefresh.restart()
+    } else if (tag === "end") {
+      callState = "idle"
+      callStartedAt = 0
+      lastCallUrl = ""
+      sharing = false
+      muted = false
+      stopRing()
+      delayedRefresh.restart()
+    } else if (tag === "share-on" && !failed) sharing = true
+    else if (tag === "share-off" && !failed) sharing = false
+    else if (tag === "mute-on" && !failed) muted = true
+    else if (tag === "mute-off" && !failed) muted = false
+    else if (tag === "daemon") delayedRefresh.restart()
+    else if (tag === "fav-restore" && _queue.length === 0) clearRestoreFile()
+  }
+
+  function runRestore() {
+    var steps = _pendingRestore
+    _pendingRestore = []
+    for (var i = 0; i < steps.length; i++) enqueue(steps[i], "fav-restore")
+    if (steps.length === 0) clearRestoreFile()
+  }
+
+  // ---- Favorite-dance crash insurance ---------------------------------------
+
+  // If the shell dies between the dance and the restore, the favorites list
+  // would stay mangled. Persist the restore steps first; replay them on the
+  // next service start.
+  function writeRestoreFile(steps) {
+    Quickshell.execDetached(["bash", "-lc", 'mkdir -p "$1" && printf %s "$2" > "$3"', "bash", stateDir, JSON.stringify(steps), restorePath])
+  }
+
+  function clearRestoreFile() {
+    Quickshell.execDetached(["rm", "-f", restorePath])
+  }
+
+  FileView {
+    path: root.stateDir + "/personal-url"
+    printErrors: false
+    onLoaded: {
+      var url = String(text() || "").trim()
+      if (root.personalUrl === "" && url.indexOf("https://") === 0) root.personalUrl = url
+    }
+  }
+
+  Process {
+    id: clipProcess
+    running: false
+    command: ["bash", "-lc", "wl-paste -n 2>/dev/null | head -c 2048"]
+    stdout: StdioCollector {
+      id: clipStdout
+      waitForEnd: true
+    }
+    onExited: root.clipboardUrl = Model.callUrlFrom(String(clipStdout.text || ""))
+  }
+
+  FileView {
+    path: root.restorePath
+    printErrors: false
+    onLoaded: {
+      try {
+        var steps = JSON.parse(text())
+        for (var i = 0; i < steps.length; i++) root.enqueue(steps[i], "fav-restore")
+      } catch (e) {}
+      if (root._queue.length === 0) root.clearRestoreFile()
+    }
+  }
+
+  // ---- Incoming calls via the daemon log ------------------------------------
+
+  function handleLogLine(line) {
+    var event = Model.classifyLogLine(line)
+    if (event === "incoming") {
+      if (callState === "ringing") return
+      callState = "ringing"
+      startRing()
+      if (notifyOnIncoming) {
+        Util.execArgv(["omarchy-notification-send", "--app-name", "Tuple", "-u", "critical", "-t", String(ringTimeoutSec * 1000), "Incoming Tuple call", "Answer or decline in the Tuple popup"])
+      }
+    } else if (event === "started") {
+      callState = "in-call"
+      if (callStartedAt === 0) callStartedAt = Date.now()
+      stopRing()
+      if (_pendingShare && Date.now() < _pendingShareUntil) share()
+      _pendingShare = false
+      delayedRefresh.restart()
+    } else if (event === "ended") {
+      callState = "idle"
+      callStartedAt = 0
+      lastCallUrl = ""
+      stopRing()
+      sharing = false
+      muted = false
+      _pendingShare = false
+      delayedRefresh.restart()
+    }
+  }
+
+  // ---- Ringtone --------------------------------------------------------------
+
+  function startRing() {
+    _ringing = true
+    ringTimeout.restart()
+    if (!ringProcess.running) {
+      ringProcess.command = ["pw-play", ringtonePath]
+      ringProcess.running = true
+    }
+  }
+
+  function stopRing() {
+    _ringing = false
+    ringTimeout.stop()
+    ringProcess.running = false
+  }
+
+  // ---- Timers ----------------------------------------------------------------
+
+  Timer {
+    interval: root.refreshIntervalSec * 1000
+    repeat: true
+    running: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    // Fast ramp at shell start until the first successful poll lands.
+    id: startupRamp
+    property int ticks: 0
+    interval: 2000
+    repeat: true
+    running: true
+    onTriggered: {
+      ticks += 1
+      if (root.everPolled || ticks >= 15) startupRamp.running = false
+      else root.refresh()
+    }
+  }
+
+  Timer {
+    id: delayedRefresh
+    interval: 800
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    // A hung `tuple ls` (daemon mid-restart) would otherwise stop polling.
+    id: pollWatchdog
+    interval: 15000
+    repeat: false
+    onTriggered: if (lsProcess.running) lsProcess.running = false
+  }
+
+  Timer {
+    id: actionStatusTimer
+    interval: 3000
+    repeat: false
+    onTriggered: root.actionStatus = ""
+  }
+
+  Timer {
+    // Give the outgoing ring a moment to establish before the favorites list
+    // is put back the way it was.
+    id: restoreTimer
+    interval: 2500
+    repeat: false
+    onTriggered: root.runRestore()
+  }
+
+  Timer {
+    id: ringTimeout
+    interval: root.ringTimeoutSec * 1000
+    repeat: false
+    onTriggered: root.stopRing()
+  }
+
+  Timer {
+    id: tailRespawn
+    interval: 3000
+    repeat: false
+    onTriggered: tailProcess.running = true
+  }
+
+  // ---- Processes -------------------------------------------------------------
+
+  Process {
+    id: lsProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: lsStdout; waitForEnd: true; onStreamFinished: root._lsOutput = text }
+    stderr: StdioCollector { id: lsStderr; waitForEnd: true; onStreamFinished: root._lsError = text }
+    onExited: function(exitCode) {
+      pollWatchdog.stop()
+      root.applyContactList(exitCode, String(lsStdout.text || root._lsOutput || ""), String(lsStderr.text || root._lsError || ""))
+    }
+  }
+
+  Process {
+    id: cmdProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: cmdStdout; waitForEnd: true; onStreamFinished: root._cmdOutput = text }
+    stderr: StdioCollector { id: cmdStderr; waitForEnd: true; onStreamFinished: root._cmdError = text }
+    onExited: function(exitCode) {
+      var tag = root._current ? root._current.tag : ""
+      root.handleCommandExit(tag, exitCode, String(cmdStdout.text || root._cmdOutput || ""), String(cmdStderr.text || root._cmdError || ""))
+      root._current = null
+      root.pump()
+    }
+  }
+
+  Process {
+    // tail -F survives the log not existing yet and rotation both; if it dies
+    // anyway, respawn it.
+    id: tailProcess
+    running: true
+    command: ["bash", "-lc", 'exec tail -n 0 -F "${XDG_DATA_HOME:-$HOME/.local/share}/tuple/0/log.txt" 2>/dev/null']
+    stdout: SplitParser {
+      onRead: function(line) { root.handleLogLine(line) }
+    }
+    onExited: tailRespawn.restart()
+  }
+
+  Process {
+    // One playthrough per launch; onExited re-arms while ringing, which loops
+    // the tone without needing mpv.
+    id: ringProcess
+    running: false
+    command: []
+    onExited: if (root._ringing) ringProcess.running = true
+  }
+}
