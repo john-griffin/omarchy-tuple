@@ -78,6 +78,28 @@ function callUrlFrom(text) {
   return match ? match[0] : ""
 }
 
+// Participants announce themselves in the daemon log as
+//   "user 11 color Indigo (local)"  /  "user 13 color Blue"
+var PARTICIPANT_RE = /\buser (\d+) color (\w+)( \(local\))?\s*$/
+
+function participantFrom(line) {
+  var match = PARTICIPANT_RE.exec(String(line || ""))
+  if (!match) return null
+  return { id: match[1], color: match[2].toLowerCase(), local: !!match[3] }
+}
+
+// Peer-departure wording is best-effort until observed in a real group call;
+// "ignoring" lines are the daemon rejecting stale events, not real leaves.
+var PARTICIPANT_LEFT_RE = /remov(?:e|ed|ing) (?:user|peer) (\d+)|user (\d+) left/i
+
+function participantLeftFrom(line) {
+  var text = String(line || "")
+  if (text.indexOf("ignoring") !== -1) return null
+  var match = PARTICIPANT_LEFT_RE.exec(text)
+  if (!match) return null
+  return match[1] || match[2]
+}
+
 // Classify one daemon log line (~/.local/share/tuple/0/log.txt). Patterns come
 // from strings in the tuple binary; order matters — "Incoming Call (accepted)"
 // must not be swallowed by the bare "Incoming Call" ring pattern.

@@ -1,6 +1,6 @@
 # Tuple for Omarchy
 
-An [Omarchy](https://omarchy.org) shell bar widget for [Tuple](https://tuple.app)'s Linux client, styled after the macOS app.
+An [Omarchy](https://omarchy.org) shell bar widget for [Tuple](https://tuple.app)'s Linux client.
 
 ![In-call view](docs/in-call.png)
 

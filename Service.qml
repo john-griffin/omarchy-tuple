@@ -28,6 +28,8 @@ Item {
   property bool sharing: false
   property bool muted: false
   property double callStartedAt: 0
+  // [{id, color, local}] tracked from the daemon log while in a call.
+  property var participants: []
 
   // Personal room link (captured from `tuple new` output, persisted), the
   // URL of the call we joined last, and a tuple.app/c/ link found on the
@@ -110,17 +112,54 @@ Item {
 
   // ---- Actions ---------------------------------------------------------------
 
+  // Works both to start a call and to ring someone into the current one —
+  // `tuple call` mid-call adds the online favorite to the call.
   function callContact(contact) {
     if (!contact) return
     if (!daemonUp) { flashStatus("Tuple daemon is off"); return }
     if (!contact.online) { flashStatus(contact.name + " is unavailable"); return }
-    if (callState !== "idle") { flashStatus("Already in a call"); return }
+    if (callState === "ringing") { flashStatus("Answer the incoming call first"); return }
+    var adding = callState === "in-call"
     var dance = Model.favoriteDance(contacts, contact.id)
     _pendingRestore = dance.post
     if (dance.post.length > 0) writeRestoreFile(dance.post)
     for (var i = 0; i < dance.pre.length; i++) enqueue(dance.pre[i], "fav")
     enqueue(["tuple", "call"], "call")
-    flashStatus("Calling " + contact.name + "…")
+    flashStatus((adding ? "Adding " : "Calling ") + contact.name + "…")
+  }
+
+  function participantName(p) {
+    if (p.local) return "You"
+    for (var i = 0; i < contacts.length; i++) {
+      if (String(contacts[i].id) === String(p.id)) return contacts[i].name
+    }
+    return "User " + p.id
+  }
+
+  function isParticipant(contactId) {
+    for (var i = 0; i < participants.length; i++) {
+      if (String(participants[i].id) === String(contactId)) return true
+    }
+    return false
+  }
+
+  function upsertParticipant(p) {
+    var list = participants.slice()
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === p.id) {
+        list[i] = p
+        participants = list
+        return
+      }
+    }
+    list.push(p)
+    // Local user first, then join order.
+    list.sort(function(a, b) { return (b.local ? 1 : 0) - (a.local ? 1 : 0) })
+    participants = list
+  }
+
+  function removeParticipant(id) {
+    participants = participants.filter(function(p) { return String(p.id) !== String(id) })
   }
 
   function callAndShare(contact) {
@@ -136,7 +175,7 @@ Item {
     flashStatus("Entering your personal room…")
   }
 
-  // The Mac client's "Enter personal room and copy link" in one action.
+  // "Enter personal room and copy link" in one action.
   function enterPersonalRoom() {
     if (callState !== "idle") { flashStatus("Already in a call"); return }
     _copyAfterNew = true
@@ -228,6 +267,7 @@ Item {
       callState = "idle"
       callStartedAt = 0
       lastCallUrl = ""
+      participants = []
       sharing = false
       muted = false
       stopRing()
@@ -295,6 +335,10 @@ Item {
   // ---- Incoming calls via the daemon log ------------------------------------
 
   function handleLogLine(line) {
+    var joined = Model.participantFrom(line)
+    if (joined) { upsertParticipant(joined); return }
+    var leftId = Model.participantLeftFrom(line)
+    if (leftId) { removeParticipant(leftId); return }
     var event = Model.classifyLogLine(line)
     if (event === "incoming") {
       if (callState === "ringing") return
@@ -314,6 +358,7 @@ Item {
       callState = "idle"
       callStartedAt = 0
       lastCallUrl = ""
+      participants = []
       stopRing()
       sharing = false
       muted = false

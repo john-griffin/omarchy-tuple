@@ -30,6 +30,8 @@ Panel {
   readonly property var filteredContacts: Model.filterContacts(tuple.contacts, root.filterQuery)
   readonly property var filteredFavorites: filteredContacts.filter(function(c) { return c.favorite })
   readonly property var filteredOthers: filteredContacts.filter(function(c) { return !c.favorite })
+  readonly property var addableContacts: tuple.contacts.filter(function(c) { return c.online && !tuple.isParticipant(c.id) })
+  readonly property int inCallContactStart: 2 // after mic + share
 
   readonly property string elapsedText: {
     var _ = root.nowTick
@@ -54,6 +56,7 @@ Panel {
     if (root.inCallView) {
       t.push({ kind: "mic" })
       t.push({ kind: "share" })
+      for (var k = 0; k < root.addableContacts.length; k++) t.push({ kind: "contact", contact: root.addableContacts[k] })
       if (root.copyableUrl !== "") t.push({ kind: "copy" })
       t.push({ kind: "leave" })
       return t
@@ -249,7 +252,7 @@ Panel {
             wrapMode: Text.WordWrap
           }
 
-          // ---- In-call view: control deck like the Mac client ----
+          // ---- In-call view: call control deck ----
 
           Column {
             visible: root.inCallView
@@ -282,6 +285,86 @@ Panel {
                 tooltipText: tuple.sharing ? "Stop sharing screen" : "Share screen"
                 onClicked: tuple.toggleShare()
                 onHovered: function(on) { if (on) root.setCursor(root.indexOfKind("share")) }
+              }
+            }
+
+            Column {
+              width: parent.width
+              spacing: Style.space(6)
+
+              PanelSectionHeader {
+                text: tuple.participants.length + " IN CALL"
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+              }
+
+              Repeater {
+                model: tuple.participants
+                Item {
+                  required property var modelData
+                  width: parent.width
+                  height: participantRow.implicitHeight + Style.space(6)
+
+                  RowLayout {
+                    id: participantRow
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(10)
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(8)
+
+                    Rectangle {
+                      Layout.preferredWidth: Style.space(8)
+                      Layout.preferredHeight: Style.space(8)
+                      radius: Style.space(8) / 2
+                      color: root.participantColor(modelData.color)
+                      Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                      Layout.fillWidth: true
+                      text: tuple.participantName(modelData)
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.body
+                      elide: Text.ElideRight
+                    }
+                  }
+                }
+              }
+
+              Text {
+                visible: tuple.participants.length <= 1
+                width: parent.width
+                text: "Waiting for others to join…"
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                horizontalAlignment: Text.AlignHCenter
+              }
+            }
+
+            Column {
+              visible: root.addableContacts.length > 0
+              width: parent.width
+              spacing: Style.space(6)
+
+              PanelSectionHeader {
+                text: "ADD PEOPLE"
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+              }
+
+              Repeater {
+                model: root.addableContacts
+                ContactRow {
+                  required property var modelData
+                  required property int index
+                  width: parent.width
+                  contact: modelData
+                  addMode: true
+                  targetIndex: root.inCallContactStart + index
+                }
               }
             }
 
@@ -419,10 +502,16 @@ Panel {
     }
   }
 
+  function participantColor(name) {
+    var known = ["red", "green", "blue", "purple", "indigo", "orange", "pink", "teal", "cyan", "magenta", "yellow", "gold", "violet", "salmon", "coral", "olive", "turquoise", "orchid", "plum", "crimson", "lime"]
+    return known.indexOf(name) !== -1 ? name : root.accent
+  }
+
   component ContactRow: CursorSurface {
     id: contactRow
     property var contact: null
     property int targetIndex: 0
+    property bool addMode: false
     readonly property bool online: contact ? contact.online === true : false
     readonly property bool showActions: online
 
@@ -481,10 +570,10 @@ Panel {
         }
       }
 
-      // Mac-style hover controls: a Call pill plus call-and-share.
+      // Row controls: a Call/Add pill plus call-and-share.
       Button {
         visible: contactRow.showActions
-        text: "Call"
+        text: contactRow.addMode ? "Add" : "Call"
         iconText: "󰏲"
         bordered: true
         foreground: root.foreground
@@ -495,7 +584,7 @@ Panel {
       }
 
       PanelActionButton {
-        visible: contactRow.showActions
+        visible: contactRow.showActions && !contactRow.addMode
         iconText: "󰍹"
         tooltipText: "Call & share screen"
         foreground: root.foreground
