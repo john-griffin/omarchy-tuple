@@ -439,7 +439,7 @@ Item {
     } else if (event === "started") {
       callState = "in-call"
       remoteBusy = false
-      if (callStartedAt === 0) callStartedAt = Date.now()
+      if (callStartedAt === 0) callStartedAt = Model.logLineTime(line) || Date.now()
       stopRing()
       if (_pendingShare && Date.now() < _pendingShareUntil) share()
       _pendingShare = false

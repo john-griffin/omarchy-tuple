@@ -100,6 +100,18 @@ function participantLeftFrom(line) {
   return match[1] || match[2] || match[3]
 }
 
+// Log lines start with a UTC wall-clock timestamp: "20:38:39.186|pid|tid|…".
+// Returns epoch ms for it (assuming within the last 24h), or 0.
+function logLineTime(line) {
+  var match = /^(\d{2}):(\d{2}):(\d{2})\.(\d{3})\|/.exec(String(line || ""))
+  if (!match) return 0
+  var now = new Date()
+  var t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(),
+                   parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10), parseInt(match[4], 10))
+  if (t > now.getTime() + 60000) t -= 86400000 // logged before UTC midnight
+  return t
+}
+
 // Classify one daemon log line (~/.local/share/tuple/0/log.txt). Patterns come
 // from strings in the tuple binary; order matters — "Incoming Call (accepted)"
 // must not be swallowed by the bare "Incoming Call" ring pattern.
