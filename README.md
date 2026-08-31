@@ -8,7 +8,9 @@ An [Omarchy](https://omarchy.org) shell bar widget for [Tuple](https://tuple.app
 
 - **Contacts panel** — favorites and contacts with live presence, search (`/`), click a contact (or its Call button) to ring them, or use the screen button to call & share in one step
 - **Your personal room** — enter your room and copy its link in one click, plus a copy button once the link is known
+- **Rooms** — pin team rooms as join rows via the `rooms` setting (see below)
 - **Join from clipboard** — a join row appears automatically when a `tuple.app/c/…` link is on your clipboard
+- **Busy on another device** — if you start a call while another Tuple session of yours (e.g. a Mac) is already on one, the daemon silently drops the request; the widget detects this, cancels the phantom join it leaves behind, and shows a "You're already in a call on another device" banner (the CLI has no way to hang up the other machine)
 - **In-call controls** — mute/unmute, share/unshare screen, copy the call link, leave
 - **Incoming call ring** — plays a ringtone (looped, stops on answer/decline/timeout) and fires a critical notification; the bar icon blinks urgent
 - **Presence-aware bar icon** — dimmed when the daemon is off, accent while in a call
@@ -41,6 +43,7 @@ Set inline on the widget's entry in `~/.config/omarchy/shell.json` (or via the b
 | `ringtonePath` | freedesktop `phone-incoming-call.oga` | Sound looped on incoming calls |
 | `ringTimeoutSec` | `45` | Stop ringing after this many seconds |
 | `notifyOnIncoming` | `On` | Desktop notification on incoming calls |
+| `rooms` | `[]` | Pinned rooms, e.g. `[{"name": "Lounge", "url": "https://tuple.app/c/xxxx"}]` |
 
 ## How it works (and caveats)
 

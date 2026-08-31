@@ -25,6 +25,27 @@ Item {
   property string callState: "idle" // "idle" | "ringing" | "in-call"
   // Named `phase`, not `state` — QQuickItem.state already exists on Item.
   readonly property string phase: daemonUp ? callState : "off"
+
+  // Set when a call attempt is silently dropped because another session of
+  // this account (e.g. a Mac client) is already in a call. The daemon
+  // swallows the server's rejection — no error, no log line — so this is
+  // inferred from the CLI exiting instantly with no call progress output.
+  property bool remoteBusy: false
+
+  // Rooms come from widget settings: rooms: [{name, url}, ...] inline in
+  // this widget's shell.json entry. The value arrives as a QVariantList
+  // (not a JS Array), so coerce by index instead of Array.isArray.
+  readonly property var rooms: {
+    var raw = setting("rooms", [])
+    var out = []
+    if (raw && typeof raw.length === "number") {
+      for (var i = 0; i < raw.length; i++) {
+        var r = raw[i]
+        if (r && r.url) out.push({ name: r.name ? String(r.name) : "", url: String(r.url) })
+      }
+    }
+    return out
+  }
   property bool sharing: false
   property bool muted: false
   property double callStartedAt: 0
@@ -172,10 +193,16 @@ Item {
     flashStatus((adding ? "Adding " : "Calling ") + contact.name + "…")
   }
 
+  property string _callOut: ""
+  property bool _callProgress: false
+
   function runCall(argv) {
+    _callOut = ""
+    _callProgress = false
     callProcess.command = argv
     callProcess.running = true
     callWatchdog.restart()
+    callProbe.restart()
     if (_pendingRestore.length > 0) restoreTimer.restart()
   }
 
@@ -276,6 +303,11 @@ Item {
   function toggleMute() { muted ? unmute() : mute() }
   function startDaemon() { enqueue(["tuple", "on"], "daemon"); flashStatus("Starting Tuple daemon…") }
   function stopDaemon() { enqueue(["tuple", "off"], "daemon"); flashStatus("Stopping Tuple daemon…") }
+
+  function dismissRemoteBusy() {
+    remoteBusy = false
+    remoteBusyReset.stop()
+  }
 
   function flashStatus(text) {
     actionStatus = text
@@ -392,6 +424,7 @@ Item {
       }
     } else if (event === "started") {
       callState = "in-call"
+      remoteBusy = false
       if (callStartedAt === 0) callStartedAt = Date.now()
       stopRing()
       if (_pendingShare && Date.now() < _pendingShareUntil) share()
@@ -542,25 +575,67 @@ Item {
     id: callProcess
     running: false
     command: []
-    stdout: StdioCollector { id: callStdout; waitForEnd: true }
+    stdout: SplitParser {
+      onRead: function(line) {
+        var text = String(line)
+        root._callOut += text + "\n"
+        if (text.indexOf("calling ") !== -1 || text.indexOf("call connecting") !== -1 || text.indexOf("call connected") !== -1) {
+          root._callProgress = true
+        }
+      }
+    }
     stderr: StdioCollector { id: callStderr; waitForEnd: true }
     onExited: function(exitCode) {
       callWatchdog.stop()
-      var out = String(callStdout.text || "")
+      callProbe.stop()
+      var out = root._callOut
       capturePersonalUrl(out)
       if (out.indexOf("no favorites online") !== -1) {
         flashStatus("They're no longer online")
-      } else if (out.indexOf("already pending") !== -1) {
-        flashStatus("A call is already pending — try Leave first")
-      } else if (exitCode === 0) {
+      } else if (exitCode === 0 && (out.indexOf("call connected") !== -1 || out.indexOf("calling ") !== -1)) {
         root.callState = "in-call" // the log tail corrects if declined
         if (root.callStartedAt === 0) root.callStartedAt = Date.now()
+        root.remoteBusy = false
+      } else if (exitCode === 0) {
+        // No call progress: the daemon silently drops the request when
+        // another session of this account is already on a call, leaving a
+        // phantom "joining" state behind ("already joining"/"already
+        // pending" on retries). Flag it and cancel the phantom join.
+        root.remoteBusy = true
+        remoteBusyReset.restart()
+        root.enqueue(["tuple", "end"], "cleanup")
       } else {
         root.lastError = root.elide(String(callStderr.text || "") || out || "Call failed")
         root._copyAfterNew = false
       }
       delayedRefresh.restart()
     }
+  }
+
+  Timer {
+    // The call CLI blocks forever when another session of this account is
+    // on a call — the daemon silently drops the request into a phantom
+    // "joining" state. If nothing has progressed a few seconds in, kill
+    // the CLI, cancel the phantom join, and flag the other-device call.
+    id: callProbe
+    interval: 5000
+    repeat: false
+    onTriggered: {
+      if (!callProcess.running || root._callProgress) return
+      callProcess.running = false
+      root.enqueue(["tuple", "end"], "cleanup")
+      root.remoteBusy = true
+      remoteBusyReset.restart()
+    }
+  }
+
+  Timer {
+    // There is no event for the other machine hanging up, so the inferred
+    // state quietly expires; a fresh call attempt re-detects it if needed.
+    id: remoteBusyReset
+    interval: 120000
+    repeat: false
+    onTriggered: root.remoteBusy = false
   }
 
   Timer {

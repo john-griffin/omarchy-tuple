@@ -47,6 +47,7 @@ Panel {
     if (tuple.phase === "off") return "Daemon off — you appear unavailable"
     if (tuple.phase === "ringing") return "Incoming call…"
     if (tuple.phase === "in-call") return (tuple.sharing ? "In call · sharing screen · started " : "In call · started ") + root.elapsedText
+    if (tuple.remoteBusy) return "In a call on another device"
     if (!tuple.everPolled) return "Checking…"
     return tuple.onlineCount + " of " + tuple.contacts.length + " contacts online"
   }
@@ -64,7 +65,9 @@ Panel {
       return t
     }
     if (!tuple.daemonUp && tuple.everPolled) t.push({ kind: "daemon" })
+    if (tuple.remoteBusy) t.push({ kind: "dismissbusy" })
     t.push({ kind: "personal" })
+    for (var r = 0; r < tuple.rooms.length; r++) t.push({ kind: "room", room: tuple.rooms[r] })
     if (tuple.clipboardUrl !== "") t.push({ kind: "clipboard" })
     for (var i = 0; i < root.filteredFavorites.length; i++) t.push({ kind: "contact", contact: root.filteredFavorites[i] })
     for (var j = 0; j < root.filteredOthers.length; j++) t.push({ kind: "contact", contact: root.filteredOthers[j] })
@@ -84,6 +87,10 @@ Panel {
     return root.targets.length
   }
   readonly property int othersTargetStart: favTargetStart + filteredFavorites.length
+  readonly property int roomTargetStart: {
+    for (var i = 0; i < root.targets.length; i++) if (root.targets[i].kind === "room") return i
+    return -1
+  }
 
   function moveCursor(dx, dy) {
     cursorActive = true
@@ -100,7 +107,9 @@ Panel {
     if (cursorIndex < 0 || cursorIndex >= targets.length) return
     var target = targets[cursorIndex]
     if (target.kind === "daemon") tuple.startDaemon()
+    else if (target.kind === "dismissbusy") tuple.dismissRemoteBusy()
     else if (target.kind === "personal") tuple.enterPersonalRoom()
+    else if (target.kind === "room") tuple.joinUrl(target.room.url)
     else if (target.kind === "clipboard") tuple.joinFromClipboard()
     else if (target.kind === "contact") tuple.callContact(target.contact)
     else if (target.kind === "mic") tuple.toggleMute()
@@ -136,6 +145,13 @@ Panel {
     function toggle(): void { root.toggle() }
     function refresh(): string { tuple.refresh(); return "ok" }
     function status(): string { return tuple.phase }
+    function debug(): string {
+      return JSON.stringify({
+        phase: tuple.phase, callState: tuple.callState, remoteBusy: tuple.remoteBusy,
+        lastError: tuple.lastError, actionStatus: tuple.actionStatus,
+        rooms: tuple.rooms.length, personalUrl: tuple.personalUrl !== ""
+      })
+    }
     function endCall(): string { tuple.endCall(); return "ok" }
   }
 
@@ -434,7 +450,26 @@ Panel {
               width: parent.width
             }
 
+            BusyBanner {
+              visible: tuple.remoteBusy
+              width: parent.width
+            }
+
             PersonalRoomRow { width: parent.width }
+
+            Repeater {
+              model: tuple.rooms
+              ActionRow {
+                required property var modelData
+                required property int index
+                width: parent.width
+                glyph: "󰡉"
+                title: modelData.name ? modelData.name : modelData.url
+                caption: "Join room"
+                targetIndex: root.roomTargetStart + index
+                onActivated: tuple.joinUrl(modelData.url)
+              }
+            }
 
             ClipboardRow {
               visible: tuple.clipboardUrl !== ""
@@ -754,6 +789,64 @@ Panel {
         fontFamily: root.fontFamily
         Layout.alignment: Qt.AlignVCenter
         onClicked: actionRow.trailingActivated()
+      }
+    }
+  }
+
+  component BusyBanner: CursorSurface {
+    id: busyBanner
+    hasCursor: root.cursorActive && root.cursorIndex === root.indexOfKind("dismissbusy")
+    foreground: root.foreground
+    bordered: true
+
+    implicitHeight: busyContent.implicitHeight + Style.space(16)
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      onEntered: root.setCursor(root.indexOfKind("dismissbusy"))
+      onClicked: tuple.dismissRemoteBusy()
+    }
+
+    RowLayout {
+      id: busyContent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(10)
+
+      Text {
+        text: "󰏲"
+        color: root.urgent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.iconLarge
+        Layout.alignment: Qt.AlignVCenter
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.space(2)
+
+        Text {
+          Layout.fillWidth: true
+          text: "You're already in a call on another device"
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+          wrapMode: Text.WordWrap
+        }
+
+        Text {
+          Layout.fillWidth: true
+          text: "You can't have two active Tuple calls at once. Leave the call on your other machine, then try again here. Click to dismiss."
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
       }
     }
   }
