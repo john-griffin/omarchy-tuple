@@ -221,10 +221,13 @@ Item {
     return false
   }
 
+  // Keyed by id+color: the same user can be on the call from two sessions
+  // (e.g. a Mac and this machine), each with its own color and both logged
+  // as "(local)" when it's this account.
   function upsertParticipant(p) {
     var list = participants.slice()
     for (var i = 0; i < list.length; i++) {
-      if (list[i].id === p.id) {
+      if (list[i].id === p.id && list[i].color === p.color) {
         list[i] = p
         participants = list
         return
@@ -236,8 +239,18 @@ Item {
     participants = list
   }
 
+  // Leave lines carry no color, so drop the most recently added entry with
+  // that id — exact for normal calls (one entry per id), and the sane
+  // heuristic when the same user is on from several sessions.
   function removeParticipant(id) {
-    participants = participants.filter(function(p) { return String(p.id) !== String(id) })
+    var list = participants.slice()
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (String(list[i].id) === String(id)) {
+        list.splice(i, 1)
+        break
+      }
+    }
+    participants = list
   }
 
   function callAndShare(contact) {

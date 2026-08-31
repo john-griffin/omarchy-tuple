@@ -45,6 +45,15 @@ Set inline on the widget's entry in `~/.config/omarchy/shell.json` (or via the b
 | `notifyOnIncoming` | `On` | Desktop notification on incoming calls |
 | `rooms` | `[]` | Pinned rooms, e.g. `[{"name": "Lounge", "url": "https://tuple.app/c/xxxx"}]` |
 
+## Testing without bothering teammates
+
+Tuple has no echo bot, but it supports **same-user multi-client calls**: join
+your own personal room from two of your devices (e.g. `tuple join <your room
+url>` here while your other machine is already in it) and you get a live
+two-way call with yourself — real audio both ways, perfect for mic/speaker
+and screen-share testing. Note that old personal-room links stay valid
+alongside regenerated ones; any of them reaches the same room.
+
 ## How it works (and caveats)
 
 - Contact presence comes from polling `tuple ls`. The poll checks the daemon is already running first, so `tuple off` is respected — the widget never restarts the daemon behind your back.
