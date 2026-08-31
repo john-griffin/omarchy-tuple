@@ -529,8 +529,11 @@ Panel {
     implicitHeight: size
 
     Rectangle {
+      // Initials fallback — hidden once the photo is up so it can never
+      // bleed through a gravatar with an alpha channel.
       anchors.fill: parent
       radius: width / 2
+      visible: avatarImage.status !== Image.Ready
       color: Qt.hsla(root.hueFor(avatarRoot.name), 0.35, 0.38, 1)
 
       Text {
@@ -577,9 +580,9 @@ Panel {
       radius: width / 2
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      color: avatarRoot.online ? avatarRoot.badgeColor : "transparent"
-      border.width: avatarRoot.online ? 2 : 1
-      border.color: avatarRoot.online ? Color.popups.background : root.dim
+      color: avatarRoot.online ? avatarRoot.badgeColor : Qt.darker(root.foreground, 2.4)
+      border.width: 2
+      border.color: Color.popups.background
     }
   }
 
