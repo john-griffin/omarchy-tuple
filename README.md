@@ -47,12 +47,15 @@ Set inline on the widget's entry in `~/.config/omarchy/shell.json` (or via the b
 
 ## Testing without bothering teammates
 
-Tuple has no echo bot, but it supports **same-user multi-client calls**: join
+Tuple has no echo bot, but it allows **same-user multi-client calls**: join
 your own personal room from two of your devices (e.g. `tuple join <your room
-url>` here while your other machine is already in it) and you get a live
-two-way call with yourself — real audio both ways, perfect for mic/speaker
-and screen-share testing. Note that old personal-room links stay valid
-alongside regenerated ones; any of them reaches the same room.
+url>` here while your other machine is already in it). Only one session is
+*active* at a time, though — the other client parks itself behind a
+"you're already using Tuple on your other machine" screen and renders no
+media — so this is useful for exercising the call lifecycle (join/leave,
+participants, controls), not for hearing audio or viewing shares. Media
+testing needs a real second participant. Note that old personal-room links
+stay valid alongside regenerated ones; any of them reaches the same room.
 
 ## How it works (and caveats)
 
