@@ -431,6 +431,7 @@ Item {
     if (event === "incoming") {
       if (callState === "ringing") return
       callState = "ringing"
+      if (_replaying) return
       startRing()
       if (notifyOnIncoming) {
         Util.execArgv(["omarchy-notification-send", "--app-name", "Tuple", "-u", "critical", "-t", String(ringTimeoutSec * 1000), "Incoming Tuple call", "Answer or decline in the Tuple popup"])
@@ -570,16 +571,34 @@ Item {
     }
   }
 
+  // While replaying log history at startup, state is reconstructed but side
+  // effects (ringtone, notifications) are suppressed — otherwise an old
+  // incoming-call line would ring on every shell reload.
+  property bool _replaying: true
+
+  Timer {
+    id: replayDone
+    interval: 2000
+    repeat: false
+    running: true
+    onTriggered: root._replaying = false
+  }
+
   Process {
     // tail -F survives the log not existing yet and rotation both; if it dies
-    // anyway, respawn it.
+    // anyway, respawn it. The 400 lines of history let the widget rebuild
+    // call state after a shell or plugin reload mid-call.
     id: tailProcess
     running: true
-    command: ["bash", "-lc", 'exec tail -n 0 -F "${XDG_DATA_HOME:-$HOME/.local/share}/tuple/0/log.txt" 2>/dev/null']
+    command: ["bash", "-lc", 'exec tail -n 400 -F "${XDG_DATA_HOME:-$HOME/.local/share}/tuple/0/log.txt" 2>/dev/null']
     stdout: SplitParser {
       onRead: function(line) { root.handleLogLine(line) }
     }
-    onExited: tailRespawn.restart()
+    onExited: {
+      root._replaying = true
+      replayDone.restart()
+      tailRespawn.restart()
+    }
   }
 
   Process {
