@@ -79,34 +79,35 @@ function callUrlFrom(text) {
 }
 
 // Participants announce themselves in the daemon log as
-//   "user 11 color Indigo (local)"  /  "user 13 color Blue"
-var PARTICIPANT_RE = /\buser (\d+) color (\w+)( \(local\))?\s*$/
+//   "user 11 color Indigo (local)"  /  "user 13 color Cyan (peer)"
+var PARTICIPANT_RE = /\buser (\d+) color (\w+)( \((?:local|peer)\))?\s*$/
 
 function participantFrom(line) {
   var match = PARTICIPANT_RE.exec(String(line || ""))
   if (!match) return null
-  return { id: match[1], color: match[2].toLowerCase(), local: !!match[3] }
+  return { id: match[1], color: match[2].toLowerCase(), local: !!match[3] && match[3].indexOf("local") !== -1 }
 }
 
-// Peer-departure wording is best-effort until observed in a real group call;
-// "ignoring" lines are the daemon rejecting stale events, not real leaves.
-var PARTICIPANT_LEFT_RE = /remov(?:e|ed|ing) (?:user|peer) (\d+)|user (\d+) left/i
+// Observed on a real call: "peer 13 removed (Requested)" and
+// "EngineEvent: OnPeerRemoved (peer 13 reason=requested '')".
+var PARTICIPANT_LEFT_RE = /peer (\d+) removed|OnPeerRemoved \(peer (\d+)|removing user (\d+)/
 
 function participantLeftFrom(line) {
   var text = String(line || "")
   if (text.indexOf("ignoring") !== -1) return null
   var match = PARTICIPANT_LEFT_RE.exec(text)
   if (!match) return null
-  return match[1] || match[2]
+  return match[1] || match[2] || match[3]
 }
 
 // Classify one daemon log line (~/.local/share/tuple/0/log.txt). Patterns come
 // from strings in the tuple binary; order matters — "Incoming Call (accepted)"
 // must not be swallowed by the bare "Incoming Call" ring pattern.
 var STARTED_RE = /incoming_accepted|Incoming Call \(accepted\)|accepting call|answering call with|call connected|adding user to call/
-// "invalidating call" is what a real `tuple end` logs (Caller.cpp) — the
-// binary's "call ended" string never appeared in a live test.
-var ENDED_RE = /call ended|call_ended|invalidating call|Incoming Call \(rejected\)|denying incoming call|incoming call already rejected|ignoring incoming call/
+// "invalidating call" is what a real `tuple end` logs (Caller.cpp); when the
+// REMOTE side hangs up the only teardown marker is "sfu closed" — the
+// binary's "call ended" string never appeared in any live test.
+var ENDED_RE = /call ended|call_ended|invalidating call|sfu closed|Incoming Call \(rejected\)|denying incoming call|incoming call already rejected|ignoring incoming call/
 var INCOMING_RE = /CreateIncomingCall|incoming_call|Incoming Call/
 
 function classifyLogLine(line) {

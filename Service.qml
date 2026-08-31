@@ -148,18 +148,35 @@ Item {
 
   // Works both to start a call and to ring someone into the current one —
   // `tuple call` mid-call adds the online favorite to the call.
+  //
+  // `tuple call` is interactive: it prints a numbered list of online
+  // favorites and reads the selection from stdin (and hangs forever if
+  // nothing answers). The favorite dance guarantees the target is the only
+  // online favorite, so the whole thing runs as one script that pipes "1"
+  // into the prompt — on a dedicated process, because the CLI then blocks
+  // until the call connects or fails and must not jam the command queue.
   function callContact(contact) {
     if (!contact) return
     if (!daemonUp) { flashStatus("Tuple daemon is off"); return }
     if (!contact.online) { flashStatus(contact.name + " is unavailable"); return }
     if (callState === "ringing") { flashStatus("Answer the incoming call first"); return }
+    if (callProcess.running) { flashStatus("Already placing a call"); return }
     var adding = callState === "in-call"
     var dance = Model.favoriteDance(contacts, contact.id)
     _pendingRestore = dance.post
     if (dance.post.length > 0) writeRestoreFile(dance.post)
-    for (var i = 0; i < dance.pre.length; i++) enqueue(dance.pre[i], "fav")
-    enqueue(["tuple", "call"], "call")
+    var script = ""
+    for (var i = 0; i < dance.pre.length; i++) script += dance.pre[i].join(" ") + " >/dev/null 2>&1; "
+    script += "printf '1\\n' | tuple call"
+    runCall(["bash", "-lc", script])
     flashStatus((adding ? "Adding " : "Calling ") + contact.name + "…")
+  }
+
+  function runCall(argv) {
+    callProcess.command = argv
+    callProcess.running = true
+    callWatchdog.restart()
+    if (_pendingRestore.length > 0) restoreTimer.restart()
   }
 
   function participantName(p) {
@@ -204,24 +221,27 @@ Item {
 
   function newCall() {
     if (callState !== "idle") { flashStatus("Already in a call"); return }
+    if (callProcess.running) { flashStatus("Already placing a call"); return }
     _copyAfterNew = false
-    enqueue(["tuple", "new"], "new")
+    runCall(["tuple", "new"])
     flashStatus("Entering your personal room…")
   }
 
   // "Enter personal room and copy link" in one action.
   function enterPersonalRoom() {
     if (callState !== "idle") { flashStatus("Already in a call"); return }
+    if (callProcess.running) { flashStatus("Already placing a call"); return }
     _copyAfterNew = true
-    enqueue(["tuple", "new"], "new")
+    runCall(["tuple", "new"])
     flashStatus("Entering your personal room…")
   }
 
   function joinUrl(url) {
     if (callState !== "idle") { flashStatus("Already in a call"); return }
+    if (callProcess.running) { flashStatus("Already placing a call"); return }
     if (!url) return
     lastCallUrl = url
-    enqueue(["tuple", "join", String(url)], "call")
+    runCall(["tuple", "join", String(url)])
     flashStatus("Joining call…")
   }
 
@@ -286,18 +306,7 @@ Item {
     if (failed && tag !== "fav" && tag !== "fav-restore") {
       lastError = elide(stderr || stdout || _current.argv.join(" ") + " failed")
     }
-    if (tag === "call" || tag === "new") {
-      if (!failed) {
-        callState = "in-call" // dialing; the log tail corrects if declined
-        if (callStartedAt === 0) callStartedAt = Date.now()
-        capturePersonalUrl(stdout)
-      } else {
-        _copyAfterNew = false
-      }
-      // Restore favorites once the ring is established, success or not.
-      if (_pendingRestore.length > 0) restoreTimer.restart()
-      delayedRefresh.restart()
-    } else if (tag === "end") {
+    if (tag === "end") {
       callState = "idle"
       callStartedAt = 0
       lastCallUrl = ""
@@ -525,6 +534,48 @@ Item {
       onRead: function(line) { root.handleLogLine(line) }
     }
     onExited: tailRespawn.restart()
+  }
+
+  Process {
+    // Call placement runs here, apart from the serial queue: `tuple call`
+    // and `tuple new` block until the call connects, is declined, or fails.
+    id: callProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: callStdout; waitForEnd: true }
+    stderr: StdioCollector { id: callStderr; waitForEnd: true }
+    onExited: function(exitCode) {
+      callWatchdog.stop()
+      var out = String(callStdout.text || "")
+      capturePersonalUrl(out)
+      if (out.indexOf("no favorites online") !== -1) {
+        flashStatus("They're no longer online")
+      } else if (out.indexOf("already pending") !== -1) {
+        flashStatus("A call is already pending — try Leave first")
+      } else if (exitCode === 0) {
+        root.callState = "in-call" // the log tail corrects if declined
+        if (root.callStartedAt === 0) root.callStartedAt = Date.now()
+      } else {
+        root.lastError = root.elide(String(callStderr.text || "") || out || "Call failed")
+        root._copyAfterNew = false
+      }
+      delayedRefresh.restart()
+    }
+  }
+
+  Timer {
+    // If the call CLI wedges (it blocks on an interactive prompt when the
+    // stdin answer is not accepted), kill it and clear the daemon's pending
+    // call so the widget never jams.
+    id: callWatchdog
+    interval: 75000
+    repeat: false
+    onTriggered: {
+      if (!callProcess.running) return
+      callProcess.running = false
+      root.enqueue(["tuple", "end"], "end")
+      root.flashStatus("Call attempt timed out")
+    }
   }
 
   Process {
