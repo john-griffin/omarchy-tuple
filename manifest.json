@@ -20,13 +20,15 @@
       "refreshIntervalSec": 15,
       "ringtonePath": "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga",
       "ringTimeoutSec": 45,
-      "notifyOnIncoming": "On"
+      "notifyOnIncoming": "On",
+      "iconPath": ""
     },
     "schema": [
       { "key": "refreshIntervalSec", "type": "integer", "label": "Contact refresh interval (seconds)", "min": 5, "max": 3600, "step": 5, "defaultValue": 15 },
       { "key": "ringtonePath", "type": "path", "label": "Ringtone file", "defaultValue": "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga" },
       { "key": "ringTimeoutSec", "type": "integer", "label": "Stop ringing after (seconds)", "min": 5, "max": 300, "step": 5, "defaultValue": 45 },
-      { "key": "notifyOnIncoming", "type": "enum", "label": "Notification on incoming call", "options": ["On", "Off"], "defaultValue": "On" }
+      { "key": "notifyOnIncoming", "type": "enum", "label": "Notification on incoming call", "options": ["On", "Off"], "defaultValue": "On" },
+      { "key": "iconPath", "type": "path", "label": "Custom bar icon (template PNG)", "defaultValue": "", "description": "Optional PNG with alpha, recolored to the theme. Leave empty for the built-in glyph." }
     ]
   }
 }

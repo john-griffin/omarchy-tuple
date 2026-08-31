@@ -25,6 +25,9 @@ Panel {
   readonly property color accent: Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property color onlineGreen: "#3fb950"
+  // Optional template image (PNG with alpha) recolored to the theme, e.g.
+  // an icon extracted from another Tuple client. Empty = built-in glyph.
+  readonly property string iconPath: String(setting("iconPath", ""))
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property bool inCallView: tuple.phase === "in-call"
@@ -171,11 +174,36 @@ Panel {
     onTriggered: root.nowTick += 1
   }
 
+  // Renders iconPath as a template image tinted like the glyph would be —
+  // same idiom the bar uses for symbolic tray icons.
+  component TintedIcon: Item {
+    property color tint: root.foreground
+
+    Image {
+      id: tintSource
+      anchors.fill: parent
+      source: root.iconPath !== "" ? "file://" + root.iconPath : ""
+      visible: false
+      fillMode: Image.PreserveAspectFit
+      sourceSize: Qt.size(76, 76)
+      smooth: true
+    }
+
+    MultiEffect {
+      anchors.fill: parent
+      source: tintSource
+      visible: tintSource.status === Image.Ready
+      colorization: 1.0
+      colorizationColor: parent.tint
+    }
+  }
+
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
     text: "󰏲"
+    iconComponent: root.iconPath !== "" ? barIconImage : null
     dimmed: tuple.phase === "off"
     active: tuple.phase === "in-call" || (tuple.phase === "ringing" && root.blinkOn)
     activeColor: tuple.phase === "ringing" ? (root.bar ? root.bar.urgent : Color.urgent) : Color.accent
@@ -184,6 +212,13 @@ Panel {
       if (buttonCode === Qt.RightButton) tuple.refresh()
       else if (buttonCode === Qt.MiddleButton) tuple.newCall()
       else root.toggle()
+    }
+
+    Component {
+      id: barIconImage
+      TintedIcon {
+        tint: button.active && button.useActiveColor ? button.activeColor : button.foreground
+      }
     }
   }
 
@@ -241,11 +276,25 @@ Panel {
             foreground: root.foreground
             fontFamily: root.fontFamily
             iconComponent: Component {
-              Text {
-                text: "󰏲"
-                color: tuple.phase === "ringing" ? root.urgent : (tuple.phase === "in-call" ? root.accent : (tuple.phase === "off" ? root.dim : root.foreground))
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.display
+              Item {
+                readonly property color heroTint: tuple.phase === "ringing" ? root.urgent : (tuple.phase === "in-call" ? root.accent : (tuple.phase === "off" ? root.dim : root.foreground))
+                implicitWidth: Style.font.display
+                implicitHeight: Style.font.display
+
+                Text {
+                  visible: root.iconPath === ""
+                  anchors.centerIn: parent
+                  text: "󰏲"
+                  color: parent.heroTint
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.display
+                }
+
+                TintedIcon {
+                  visible: root.iconPath !== ""
+                  anchors.fill: parent
+                  tint: parent.heroTint
+                }
               }
             }
             trailingControl: Component {

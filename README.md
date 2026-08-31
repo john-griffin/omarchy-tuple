@@ -44,6 +44,7 @@ Set inline on the widget's entry in `~/.config/omarchy/shell.json` (or via the b
 | `ringTimeoutSec` | `45` | Stop ringing after this many seconds |
 | `notifyOnIncoming` | `On` | Desktop notification on incoming calls |
 | `rooms` | `[]` | Pinned rooms, e.g. `[{"name": "Lounge", "url": "https://tuple.app/c/xxxx"}]` |
+| `iconPath` | `""` | Optional template PNG (shape in the alpha channel) used as the bar/panel icon, recolored to the theme — e.g. a status-bar icon extracted from a Tuple client you own. Empty uses the built-in phone glyph. |
 
 ## Testing without bothering teammates
 
