@@ -25,9 +25,10 @@ Panel {
   readonly property color accent: Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property color onlineGreen: "#3fb950"
-  // Optional template image (PNG with alpha) recolored to the theme, e.g.
-  // an icon extracted from another Tuple client. Empty = built-in glyph.
+  // Template image (PNG, shape in the alpha channel) recolored to the theme.
+  // Defaults to the bundled Tuple mark; iconPath overrides it.
   readonly property string iconPath: String(setting("iconPath", ""))
+  readonly property url iconUrl: iconPath !== "" ? "file://" + iconPath : Qt.resolvedUrl("assets/tuple-icon.png")
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property bool inCallView: tuple.phase === "in-call"
@@ -182,7 +183,7 @@ Panel {
     Image {
       id: tintSource
       anchors.fill: parent
-      source: root.iconPath !== "" ? "file://" + root.iconPath : ""
+      source: root.iconUrl
       visible: false
       fillMode: Image.PreserveAspectFit
       sourceSize: Qt.size(76, 76)
@@ -206,7 +207,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: "󰏲"
-    iconComponent: root.iconPath !== "" ? barIconImage : null
+    iconComponent: barIconImage
     dimmed: tuple.phase === "off"
     active: tuple.phase === "in-call" || (tuple.phase === "ringing" && root.blinkOn)
     activeColor: tuple.phase === "ringing" ? (root.bar ? root.bar.urgent : Color.urgent) : Color.accent
@@ -284,17 +285,7 @@ Panel {
                 implicitWidth: Style.font.display
                 implicitHeight: Style.font.display
 
-                Text {
-                  visible: root.iconPath === ""
-                  anchors.centerIn: parent
-                  text: "󰏲"
-                  color: parent.heroTint
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.display
-                }
-
                 TintedIcon {
-                  visible: root.iconPath !== ""
                   anchors.fill: parent
                   tint: parent.heroTint
                 }
