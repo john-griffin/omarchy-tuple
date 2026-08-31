@@ -193,6 +193,9 @@ Panel {
       anchors.fill: parent
       source: tintSource
       visible: tintSource.status === Image.Ready
+      // Colorization is luminance-based, so lift the source to white first —
+      // macOS-style templates are black shapes and would otherwise stay dark.
+      brightness: 1.0
       colorization: 1.0
       colorizationColor: parent.tint
     }
