@@ -63,7 +63,12 @@ Item {
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 15, 5, 3600)
   readonly property int ringTimeoutSec: intSetting("ringTimeoutSec", 45, 5, 300)
   readonly property bool notifyOnIncoming: String(setting("notifyOnIncoming", "On")) !== "Off"
-  readonly property string ringtonePath: String(setting("ringtonePath", "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"))
+  readonly property bool eventSounds: String(setting("eventSounds", "On")) !== "Off"
+  readonly property string soundsDir: Qt.resolvedUrl("assets/sounds").toString().replace("file://", "")
+  readonly property string ringtonePath: {
+    var custom = String(setting("ringtonePath", ""))
+    return custom !== "" ? custom : soundsDir + "/ringtone.mp3"
+  }
   readonly property string home: Quickshell.env("HOME")
   readonly property string stateDir: home + "/.local/state/omarchy/john.tuple"
   readonly property string avatarDir: home + "/.cache/omarchy/john.tuple/avatars"
@@ -230,13 +235,14 @@ Item {
       if (list[i].id === p.id && list[i].color === p.color) {
         list[i] = p
         participants = list
-        return
+        return false
       }
     }
     list.push(p)
     // Local user first, then join order.
     list.sort(function(a, b) { return (b.local ? 1 : 0) - (a.local ? 1 : 0) })
     participants = list
+    return true
   }
 
   // Leave lines carry no color, so drop the most recently added entry with
@@ -317,6 +323,21 @@ Item {
   function startDaemon() { enqueue(["tuple", "on"], "daemon"); flashStatus("Starting Tuple daemon…") }
   function stopDaemon() { enqueue(["tuple", "off"], "daemon"); flashStatus("Stopping Tuple daemon…") }
 
+  // One-shot event cues (call connected/ended, peer join/leave, reactions).
+  function playCue(name) {
+    if (!eventSounds) return
+    cueProcess.running = false
+    cueProcess.command = ["pw-play", soundsDir + "/" + name]
+    cueProcess.running = true
+  }
+
+  function speakerTest() {
+    cueProcess.running = false
+    cueProcess.command = ["pw-play", soundsDir + "/speaker-test.wav"]
+    cueProcess.running = true
+    flashStatus("Playing speaker test…")
+  }
+
   function dismissRemoteBusy() {
     remoteBusy = false
     remoteBusyReset.stop()
@@ -352,6 +373,7 @@ Item {
       lastError = elide(stderr || stdout || _current.argv.join(" ") + " failed")
     }
     if (tag === "end") {
+      if (callState === "in-call") playCue("disconnected.mp3")
       callState = "idle"
       callStartedAt = 0
       lastCallUrl = ""
@@ -424,9 +446,24 @@ Item {
 
   function handleLogLine(line) {
     var joined = Model.participantFrom(line)
-    if (joined) { upsertParticipant(joined); return }
+    if (joined) {
+      var isNew = upsertParticipant(joined)
+      // Join chime for peers arriving after us (not our own session rows,
+      // which are covered by the connected tone).
+      if (isNew && !joined.local && !_replaying && callState === "in-call") playCue("connected.mp3")
+      return
+    }
     var leftId = Model.participantLeftFrom(line)
-    if (leftId) { removeParticipant(leftId); return }
+    if (leftId) {
+      removeParticipant(leftId)
+      if (!_replaying && callState === "in-call") playCue("disconnected.mp3")
+      return
+    }
+    if (String(line).indexOf("OnCallSoundReaction") !== -1 && !_replaying) {
+      var reaction = Model.reactionFrom(line)
+      if (reaction !== "") playCue(reaction)
+      return
+    }
     var event = Model.classifyLogLine(line)
     if (event === "incoming") {
       if (callState === "ringing") return
@@ -437,6 +474,7 @@ Item {
         Util.execArgv(["omarchy-notification-send", "--app-name", "Tuple", "-u", "critical", "-t", String(ringTimeoutSec * 1000), "Incoming Tuple call", "Answer or decline in the Tuple popup"])
       }
     } else if (event === "started") {
+      if (callState !== "in-call" && !_replaying) playCue("connected.mp3")
       callState = "in-call"
       remoteBusy = false
       if (callStartedAt === 0) callStartedAt = Model.logLineTime(line) || Date.now()
@@ -445,6 +483,7 @@ Item {
       _pendingShare = false
       delayedRefresh.restart()
     } else if (event === "ended") {
+      if (callState === "in-call" && !_replaying) playCue("disconnected.mp3")
       callState = "idle"
       callStartedAt = 0
       lastCallUrl = ""
@@ -683,6 +722,12 @@ Item {
       root.enqueue(["tuple", "end"], "end")
       root.flashStatus("Call attempt timed out")
     }
+  }
+
+  Process {
+    id: cueProcess
+    running: false
+    command: []
   }
 
   Process {

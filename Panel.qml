@@ -157,6 +157,7 @@ Panel {
       })
     }
     function endCall(): string { tuple.endCall(); return "ok" }
+    function soundcheck(): string { tuple.speakerTest(); return "ok" }
   }
 
   Timer {
@@ -292,13 +293,25 @@ Panel {
               }
             }
             trailingControl: Component {
-              PanelActionButton {
-                iconText: "󰑐"
-                tooltipText: "Refresh contacts"
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                enabled: !tuple.refreshing
-                onClicked: tuple.refresh()
+              Row {
+                spacing: Style.space(4)
+
+                PanelActionButton {
+                  iconText: "󰓃"
+                  tooltipText: "Sound check — play the speaker test"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  onClicked: tuple.speakerTest()
+                }
+
+                PanelActionButton {
+                  iconText: "󰑐"
+                  tooltipText: "Refresh contacts"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  enabled: !tuple.refreshing
+                  onClicked: tuple.refresh()
+                }
               }
             }
           }

@@ -100,6 +100,17 @@ function participantLeftFrom(line) {
   return match[1] || match[2] || match[3]
 }
 
+// Best-effort mapping of a daemon OnCallSoundReaction line to a bundled
+// sound file; the exact reaction_type wording is unverified, so match
+// generously and return "" for anything unrecognized.
+function reactionFrom(line) {
+  var text = String(line || "").toLowerCase()
+  if (text.indexOf("airhorn") !== -1 || text.indexOf("air_horn") !== -1) return "reaction-airhorn.mp3"
+  if (text.indexOf("flute") !== -1 || text.indexOf("fail") !== -1) return "reaction-fail-flute.mp3"
+  if (text.indexOf("trombone") !== -1 || text.indexOf("sad") !== -1) return "reaction-sad-trombone.mp3"
+  return ""
+}
+
 // Log lines start with a UTC wall-clock timestamp: "20:38:39.186|pid|tid|…".
 // Returns epoch ms for it (assuming within the last 24h), or 0.
 function logLineTime(line) {

@@ -12,7 +12,9 @@ An [Omarchy](https://omarchy.org) shell bar widget for [Tuple](https://tuple.app
 - **Join from clipboard** — a join row appears automatically when a `tuple.app/c/…` link is on your clipboard
 - **Busy on another device** — if you start a call while another Tuple session of yours (e.g. a Mac) is already on one, the daemon silently drops the request; the widget detects this, cancels the phantom join it leaves behind, and shows a "You're already in a call on another device" banner (the CLI has no way to hang up the other machine)
 - **In-call controls** — mute/unmute, share/unshare screen, copy the call link, leave
-- **Incoming call ring** — plays a ringtone (looped, stops on answer/decline/timeout) and fires a critical notification; the bar icon blinks urgent
+- **Incoming call ring** — plays Tuple's ringtone (looped, stops on answer/decline/timeout) and fires a critical notification; the bar icon blinks urgent
+- **Call sounds** — Tuple's connected/disconnected tones on call start/end, join/leave chimes for peers, and best-effort playback of teammates' sound reactions (airhorn & friends) from the daemon log
+- **Sound check** — a speaker-test button in the panel header (also `omarchy-shell <id> soundcheck`)
 - **Presence-aware bar icon** — dimmed when the daemon is off, accent while in a call
 - Full keyboard navigation: arrows/hjkl + Enter, `Esc` closes, `r` refresh, `n` new call, `e` end, `m` mute, `s` share
 
@@ -40,7 +42,8 @@ Set inline on the widget's entry in `~/.config/omarchy/shell.json` (or via the b
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `refreshIntervalSec` | `15` | Contact list refresh interval |
-| `ringtonePath` | freedesktop `phone-incoming-call.oga` | Sound looped on incoming calls |
+| `ringtonePath` | `""` (bundled Tuple ringtone) | Sound looped on incoming calls |
+| `eventSounds` | `On` | Connected/disconnected tones, join/leave chimes, reaction sounds |
 | `ringTimeoutSec` | `45` | Stop ringing after this many seconds |
 | `notifyOnIncoming` | `On` | Desktop notification on incoming calls |
 | `rooms` | `[]` | Pinned rooms, e.g. `[{"name": "Lounge", "url": "https://tuple.app/c/xxxx"}]` |
@@ -67,6 +70,6 @@ stay valid alongside regenerated ones; any of them reaches the same room.
 
 ## License
 
-MIT. The Tuple name and logo (`assets/`) belong to Tuple, LLC — used here
-to identify the service this widget integrates with; not covered by the
+MIT. The Tuple name, logo, and sounds (`assets/`) belong to Tuple, LLC —
+used here to identify and integrate with their service; not covered by the
 MIT license.
