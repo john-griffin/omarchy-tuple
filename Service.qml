@@ -520,6 +520,7 @@ Item {
 
   function stopRing() {
     _ringing = false
+    dialing = false
     ringTimeout.stop()
     ringProcess.running = false
   }
@@ -583,7 +584,12 @@ Item {
     id: ringTimeout
     interval: root.ringTimeoutSec * 1000
     repeat: false
-    onTriggered: root.stopRing()
+    onTriggered: {
+      root.stopRing()
+      // An unanswered outgoing ring adds the callee as a pending peer at
+      // ring time; drop that if the call never connected.
+      if (root.callState === "idle") root.participants = []
+    }
   }
 
   Timer {
@@ -680,18 +686,20 @@ Item {
     onExited: function(exitCode) {
       callWatchdog.stop()
       callProbe.stop()
-      if (root.dialing) {
-        root.dialing = false
-        root.stopRing()
-      }
       var out = root._callOut
       capturePersonalUrl(out)
       if (out.indexOf("no favorites online") !== -1) {
+        root.stopRing()
         flashStatus("They're no longer online")
-      } else if (exitCode === 0 && (out.indexOf("call connected") !== -1 || out.indexOf("calling ") !== -1)) {
-        root.callState = "in-call" // the log tail corrects if declined
+      } else if (exitCode === 0 && out.indexOf("call connected") !== -1) {
+        root.callState = "in-call"
         if (root.callStartedAt === 0) root.callStartedAt = Date.now()
         root.remoteBusy = false
+        root.stopRing()
+      } else if (exitCode === 0 && root.dialing) {
+        // Under the pty the CLI exits at ring start, handing the ring to
+        // the daemon. Keep ringback and the "Calling…" state; the log tail
+        // resolves it (connected/ended) or the ring timeout gives up.
       } else if (exitCode === 0) {
         // No call progress: the daemon silently drops the request when
         // another session of this account is already on a call, leaving a
@@ -701,6 +709,7 @@ Item {
         remoteBusyReset.restart()
         root.enqueue(["tuple", "end"], "cleanup")
       } else {
+        root.stopRing()
         root.lastError = root.elide(String(callStderr.text || "") || out || "Call failed")
         root._copyAfterNew = false
       }
