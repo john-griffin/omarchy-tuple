@@ -193,17 +193,26 @@ Item {
     if (dance.post.length > 0) writeRestoreFile(dance.post)
     var script = ""
     for (var i = 0; i < dance.pre.length; i++) script += dance.pre[i].join(" ") + " >/dev/null 2>&1; "
-    script += "printf '1\\n' | tuple call"
+    // Run under a pty: the static tuple binary block-buffers stdout on
+    // pipes, which would hide "calling X..." until the call resolves —
+    // breaking ringback and tripping the no-progress probe on long rings.
+    script += "printf '1\\n' | script -qec 'tuple call' /dev/null"
     runCall(["bash", "-lc", script])
     flashStatus((adding ? "Adding " : "Calling ") + contact.name + "…")
   }
 
   property string _callOut: ""
   property bool _callProgress: false
+  property bool _dialedThisCall: false
+  // True while an outgoing call is ringing the other side ("calling X..."
+  // seen on the call CLI's stdout, not yet connected). Plays ringback.
+  property bool dialing: false
 
   function runCall(argv) {
     _callOut = ""
     _callProgress = false
+    _dialedThisCall = false
+    dialing = false
     callProcess.command = argv
     callProcess.running = true
     callWatchdog.restart()
@@ -476,6 +485,7 @@ Item {
     } else if (event === "started") {
       if (callState !== "in-call" && !_replaying) playCue("connected.mp3")
       callState = "in-call"
+      dialing = false
       remoteBusy = false
       if (callStartedAt === 0) callStartedAt = Model.logLineTime(line) || Date.now()
       stopRing()
@@ -485,6 +495,7 @@ Item {
     } else if (event === "ended") {
       if (callState === "in-call" && !_replaying) playCue("disconnected.mp3")
       callState = "idle"
+      dialing = false
       callStartedAt = 0
       lastCallUrl = ""
       participants = []
@@ -647,11 +658,21 @@ Item {
     running: false
     command: []
     stdout: SplitParser {
-      onRead: function(line) {
-        var text = String(line)
-        root._callOut += text + "\n"
-        if (text.indexOf("calling ") !== -1 || text.indexOf("call connecting") !== -1 || text.indexOf("call connected") !== -1) {
+      // Raw chunks, not lines: the CLI's dialing text has no trailing
+      // newline until the ring resolves.
+      splitMarker: ""
+      onRead: function(data) {
+        root._callOut += String(data)
+        var all = root._callOut
+        if (all.indexOf("calling ") !== -1 || all.indexOf("call connecting") !== -1 || all.indexOf("call connected") !== -1) {
           root._callProgress = true
+        }
+        // Outgoing ringback while the other side is being rung (once per
+        // call attempt).
+        if (!root._dialedThisCall && all.indexOf("calling ") !== -1 && all.indexOf("call connected") === -1) {
+          root._dialedThisCall = true
+          root.dialing = true
+          root.startRing()
         }
       }
     }
@@ -659,6 +680,10 @@ Item {
     onExited: function(exitCode) {
       callWatchdog.stop()
       callProbe.stop()
+      if (root.dialing) {
+        root.dialing = false
+        root.stopRing()
+      }
       var out = root._callOut
       capturePersonalUrl(out)
       if (out.indexOf("no favorites online") !== -1) {

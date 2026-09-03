@@ -50,6 +50,7 @@ Panel {
   readonly property string statusMeta: {
     if (tuple.phase === "off") return "Daemon off — you appear unavailable"
     if (tuple.phase === "ringing") return "Incoming call…"
+    if (tuple.dialing) return "Calling…"
     if (tuple.phase === "in-call") return (tuple.sharing ? "In call · sharing screen · started " : "In call · started ") + root.elapsedText
     if (tuple.remoteBusy) return "In a call on another device"
     if (!tuple.everPolled) return "Checking…"
